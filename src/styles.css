@@ -162,6 +162,7 @@ body{background:radial-gradient(circle at 80% -10%,#d9f3f2 0,#edf3f6 37%,#e8f0f3
 aside{position:relative;width:236px;background:linear-gradient(165deg,#04172c 0%,#062b43 62%,#063c50 100%);border-right:1px solid #1f6173;box-shadow:14px 0 38px #082e3d20;overflow:hidden}
 aside:after{position:absolute;right:-80px;bottom:70px;width:210px;height:210px;border:1px solid #55d0d333;border-radius:50%;box-shadow:0 0 0 28px #55d0d30b,0 0 0 56px #55d0d306;content:'';pointer-events:none}
 .brand{position:relative;z-index:1;margin-bottom:42px}.brand>b{background:#06243b;box-shadow:0 0 18px #56e2df33}.brand span{letter-spacing:.16em}.kicker{letter-spacing:.19em;color:#6e91a7}
+.brand{flex-direction:column;align-items:flex-start;gap:8px}.brand::after{content:'HÉRCULES APS';color:#fff;font-size:14px;font-weight:900;letter-spacing:.13em;line-height:1.1}
 nav button{position:relative;border:1px solid transparent;transition:.18s ease}nav button.selected,nav button:hover{background:linear-gradient(90deg,#0d5f78,#0c7890);border-color:#4cc2c044;box-shadow:0 8px 20px #00192333}nav button.selected:before{position:absolute;left:-1px;top:10px;bottom:10px;width:3px;border-radius:3px;background:#69e5de;content:''}
 .connection{position:relative;z-index:1;border-color:#2c6275}.connection i{box-shadow:0 0 12px #6fddb1}
 .brand{margin:0 4px 42px}.brand img{display:block;width:182px;height:auto;max-height:76px;object-fit:contain;object-position:left center;filter:drop-shadow(0 8px 12px #00131d55)}
