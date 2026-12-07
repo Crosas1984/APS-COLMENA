@@ -287,6 +287,9 @@ export function MastersView({ requestedMasterKey }: { requestedMasterKey?: Maste
     }
     return true;
   });
+  const capacityTemplateFields = capacityView === 'montage'
+    ? ['Planta', 'Escenario', 'Máquina', 'Montaje', 'Código de montaje', 'Fecha corte', 'Horas efectivas', 'Kg producidos', 'Kg/h', 'Origen']
+    : ['Planta', 'Escenario', 'Máquina', 'Montaje', 'Código de montaje', 'Referencia / Ítem', 'Diámetro', 'Espesor', 'Fecha corte', 'Horas efectivas', 'Kg producidos', 'Kg/h', 'Origen'];
   const visibleMasters: MasterDefinition[] = [];
 
   useEffect(() => {
@@ -551,7 +554,7 @@ export function MastersView({ requestedMasterKey }: { requestedMasterKey?: Maste
   }
   function exportCurrentMaster() {
     if (!selected) return;
-    const fields = selectedFields;
+    const fields = selected.key === 'capacities' ? capacityTemplateFields : selectedFields;
     const rows = (records[selected.key] ?? []).map((record) => {
       const row = Object.fromEntries(fields.map((field) => [field, record[field] ?? ''])) as Record<string, any>;
       return record.__blocked ? { ...row, Bloqueado: 'Sí' } : row;
@@ -586,7 +589,7 @@ export function MastersView({ requestedMasterKey }: { requestedMasterKey?: Maste
       if (field === 'Espesor (mm)') return '1.27';
       return `Ejemplo ${field}`;
     };
-    const fields = selectedFields;
+    const fields = selected.key === 'capacities' ? capacityTemplateFields : selectedFields;
     const workbook = XLSX.utils.book_new();
     const sheet = XLSX.utils.aoa_to_sheet([fields, fields.map(exampleValue)]);
     sheet['!cols'] = fields.map((field) => ({ wch: Math.min(32, Math.max(12, field.length + 3)) }));
@@ -611,7 +614,7 @@ export function MastersView({ requestedMasterKey }: { requestedMasterKey?: Maste
       const sheet = workbook.Sheets[workbook.SheetNames[0]];
       const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: '' });
       const canonical = (value: unknown) => String(value ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
-      const fields = selectedFields;
+      const fields = selected.key === 'capacities' ? capacityTemplateFields : selectedFields;
       const fieldByCanonical = Object.fromEntries(fields.map((field) => [canonical(field), field]));
       const headers = Object.keys(rows[0] ?? {}).map(canonical);
       const derivedFields = selected.key === 'capacities' ? ['Kg/h'] : [];
