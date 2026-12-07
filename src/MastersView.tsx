@@ -30,6 +30,17 @@ function parseDecimalValue(value: unknown) {
     : text.replace(',', '.');
   return Number(normalized.replace(/[^0-9.-]/g, ''));
 }
+function normalizeCapacityDate(value: unknown) {
+  if (value instanceof Date && !Number.isNaN(value.getTime())) return value.toISOString().slice(0, 10);
+  const text = String(value ?? '').trim();
+  if (!text) return '';
+  const serial = Number(text.replace(',', '.'));
+  if (Number.isFinite(serial) && serial >= 20000 && serial <= 100000) {
+    const date = new Date(Date.UTC(1899, 11, 30) + serial * 86400000);
+    if (!Number.isNaN(date.getTime())) return date.toISOString().slice(0, 10);
+  }
+  return text;
+}
 function thicknessCode(value: unknown) {
   const inches = Number(String(value ?? '').trim().replace(',', '.').replace(/[^0-9.-]/g, ''));
   return Number.isFinite(inches) && inches > 0 ? `ESP-${Math.round(inches * 1000).toString().padStart(3, '0')}` : '';
@@ -88,7 +99,7 @@ function normalizeRecord(record: RecordItem, masterKey?: MasterKey): RecordItem 
     for (const field of ['Referencia / Ítem', 'Diámetro', 'Espesor']) {
       if (next[field] !== undefined && String(next[field]).trim()) next[field] = String(next[field]).trim().toUpperCase();
     }
-    if (next['Fecha corte'] !== undefined) next['Fecha corte'] = String(next['Fecha corte']).trim();
+    if (next['Fecha corte'] !== undefined) next['Fecha corte'] = normalizeCapacityDate(next['Fecha corte']);
     if (next.Origen !== undefined) next.Origen = String(next.Origen).trim().toUpperCase();
     const effectiveHours = parseDecimalValue(next['Horas efectivas']);
     const producedKilograms = parseDecimalValue(next['Kg producidos']);
