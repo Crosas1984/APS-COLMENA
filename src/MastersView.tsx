@@ -34,7 +34,7 @@ function thicknessCode(value: unknown) {
   return Number.isFinite(inches) && inches > 0 ? `ESP-${Math.round(inches * 1000).toString().padStart(3, '0')}` : '';
 }
 function getRecordIdentity(masterKey: MasterKey, identityField: string, record: RecordItem) {
-  if (masterKey === 'capacities') return [record.Planta, record.Máquina, record['Código de montaje'] || record.Montaje, record['Fecha corte']].map(normalizeIdentity).join('|');
+  if (masterKey === 'capacities') return [record.Planta, record.Escenario, record.Máquina, record['Código de montaje'] || record.Montaje, record['Referencia / Ítem'], record.Diámetro, record.Espesor, record['Fecha corte']].map(normalizeIdentity).join('|');
   return masterKey === 'montages'
     ? [record.Planta, record.Proceso, record.Máquina, record.Montaje, record.Espesor, record['Tipo de laminado']].map(normalizeIdentity).join('|')
     : normalizeIdentity(record[identityField]);
@@ -73,29 +73,35 @@ function normalizeRecord(record: RecordItem, masterKey?: MasterKey): RecordItem 
   }
   if (masterKey === 'capacities') {
     if (next.Planta) next.Planta = String(next.Planta).split(' · ')[0].trim();
+    if (next['Horas efectivas'] === undefined && next['Horas netas'] !== undefined) next['Horas efectivas'] = next['Horas netas'];
+    if (next['Kg producidos'] === undefined && next['Kg totales'] !== undefined) next['Kg producidos'] = next['Kg totales'];
+    if (next['Kg producidos'] === undefined && next['Kg promedio/orden'] !== undefined && next.Órdenes !== undefined) {
+      const averageKilograms = parseDecimalValue(next['Kg promedio/orden']);
+      const orders = parseDecimalValue(next.Órdenes);
+      if (Number.isFinite(averageKilograms) && Number.isFinite(orders)) next['Kg producidos'] = averageKilograms * orders;
+    }
+    next.Escenario = normalizeIdentity(next.Escenario) === 'REFERENCIA' ? 'REFERENCIA' : 'MONTAJE';
     if (next.Máquina) next.Máquina = String(next.Máquina).trim().toUpperCase();
     if (next.Montaje) next.Montaje = String(next.Montaje).trim().toUpperCase();
     if (next['Código de montaje']) next['Código de montaje'] = String(next['Código de montaje']).trim().toUpperCase();
-    if (next['Kg promedio/orden'] !== undefined) {
-      const averageKilograms = parseDecimalValue(next['Kg promedio/orden']);
-      if (Number.isFinite(averageKilograms)) next['Kg promedio/orden'] = averageKilograms.toFixed(2);
+    for (const field of ['Referencia / Ítem', 'Diámetro', 'Espesor']) {
+      if (next[field] !== undefined && String(next[field]).trim()) next[field] = String(next[field]).trim().toUpperCase();
     }
-    if (next.Órdenes !== undefined) {
-      const orders = parseDecimalValue(next.Órdenes);
-      if (Number.isFinite(orders)) next.Órdenes = String(Math.max(0, Math.round(orders)));
-    }
-    if (next['Horas netas'] !== undefined) {
-      const netHours = parseDecimalValue(next['Horas netas']);
-      if (Number.isFinite(netHours)) next['Horas netas'] = netHours.toFixed(2);
-    }
-    const averageKilograms = parseDecimalValue(next['Kg promedio/orden']);
-    const orders = parseDecimalValue(next.Órdenes);
-    next['Kg totales'] = Number.isFinite(averageKilograms) && Number.isFinite(orders) ? (averageKilograms * orders).toFixed(2) : '';
-    const netHours = parseDecimalValue(next['Horas netas']);
-    const totalKilograms = parseDecimalValue(next['Kg totales']);
-    next['Kg/h real'] = Number.isFinite(netHours) && netHours > 0 && Number.isFinite(totalKilograms) ? (totalKilograms / netHours).toFixed(2) : '';
+    if (next['Fecha corte'] !== undefined) next['Fecha corte'] = String(next['Fecha corte']).trim();
+    if (next.Origen !== undefined) next.Origen = String(next.Origen).trim().toUpperCase();
+    const effectiveHours = parseDecimalValue(next['Horas efectivas']);
+    const producedKilograms = parseDecimalValue(next['Kg producidos']);
+    if (Number.isFinite(effectiveHours)) next['Horas efectivas'] = effectiveHours.toFixed(2);
+    if (Number.isFinite(producedKilograms)) next['Kg producidos'] = producedKilograms.toFixed(2);
+    next['Kg/h'] = Number.isFinite(effectiveHours) && effectiveHours > 0 && Number.isFinite(producedKilograms) ? (producedKilograms / effectiveHours).toFixed(2) : '';
+    next.Origen = next.Origen || 'PLANTILLA APS';
+    delete next['Kg promedio/orden'];
+    delete next.Órdenes;
+    delete next['Kg totales'];
+    delete next['Horas netas'];
+    delete next['Kg/h real'];
     delete next['Unidades/h'];
-    delete next['Kg/h'];
+    delete next.Eficiencia;
     delete next['Eficiencia (%)'];
   }
   if (masterKey === 'montages' && next.Espesor !== undefined) {
@@ -144,7 +150,7 @@ function sanitizeRemovedReferences(source: Record<string, RecordItem[]>) {
     (list ?? []).filter((record) => {
       const machine = record.Máquina ?? record.Maquina ?? record.machine;
       const montage = record.Montaje ?? record.montage;
-      const incompleteCapacity = key === 'capacities' && (!String(record.Máquina ?? '').trim() || !String(record.Montaje ?? '').trim() || !String(record['Código de montaje'] ?? '').trim() || !String(record['Fecha corte'] ?? '').trim() || !String(record['Kg promedio/orden'] ?? '').trim() || !String(record.Órdenes ?? '').trim());
+      const incompleteCapacity = key === 'capacities' && (!String(record.Escenario ?? '').trim() || !String(record.Máquina ?? '').trim() || !String(record.Montaje ?? '').trim() || !String(record['Código de montaje'] ?? '').trim() || !String(record['Fecha corte'] ?? '').trim() || !String(record['Horas efectivas'] ?? '').trim() || !String(record['Kg producidos'] ?? '').trim() || (String(record.Escenario ?? '').toUpperCase() === 'REFERENCIA' && !String(record['Referencia / Ítem'] ?? '').trim()));
       return !isRemovedMachine(machine) &&
         !incompleteCapacity &&
         normalizeIdentity(record.Código) !== 'M-4N' &&
@@ -156,6 +162,7 @@ function sanitizeRemovedReferences(source: Record<string, RecordItem[]>) {
   return sanitized as Record<string, RecordItem[]>;
 }
 type MasterTab = 'estructura' | 'procesos' | 'producto' | 'demanda';
+type CapacityView = 'montage' | 'reference';
 const masterTabs: { key: MasterTab; label: string; description: string }[] = [
   { key: 'estructura', label: 'Estructura productiva', description: 'Plantas, máquinas y calendarios' },
   { key: 'procesos', label: 'Procesos y capacidad', description: 'Procesos, rutas, tiempos y setups' },
@@ -192,6 +199,7 @@ export function MastersView({ requestedMasterKey }: { requestedMasterKey?: Maste
   const [processFilter, setProcessFilter] = useState('Todas');
   const [machineFilter, setMachineFilter] = useState('Todas');
   const [montageFilter, setMontageFilter] = useState('Todas');
+  const [capacityView, setCapacityView] = useState<CapacityView>('montage');
   const [remoteReady, setRemoteReady] = useState(!supabaseConfigured);
   const [saveStatus, setSaveStatus] = useState(supabaseConfigured ? 'Esperando sincronización' : 'Modo demo');
   const montageImportRef = useRef<HTMLInputElement>(null);
@@ -199,12 +207,13 @@ export function MastersView({ requestedMasterKey }: { requestedMasterKey?: Maste
   const selectedRecords = selected ? ((selected.key === 'thicknesses' ? Array.from(new Map((records[selected.key] ?? []).filter((record) => String(record['Espesor (in)'] ?? '').trim()).map((record) => [normalizeIdentity(record['Espesor (in)']), record])).values()) : (records[selected.key] ?? [])).map((record) => record).sort((left, right) => {
     if (selected.key === 'thicknesses') return thicknessNumber(left, selected.key) - thicknessNumber(right, selected.key);
     if (selected.key === 'montages') return montageNumber(left) - montageNumber(right) || thicknessNumber(left, selected.key) - thicknessNumber(right, selected.key);
-    if (selected.key === 'capacities') return String(left.Máquina ?? '').localeCompare(String(right.Máquina ?? '')) || montageNumber(left) - montageNumber(right) || String(left.Montaje ?? '').localeCompare(String(right.Montaje ?? '')) || String(right['Fecha corte'] ?? '').localeCompare(String(left['Fecha corte'] ?? ''));
+    if (selected.key === 'capacities') return String(left.Máquina ?? '').localeCompare(String(right.Máquina ?? '')) || montageNumber(left) - montageNumber(right) || String(left.Montaje ?? '').localeCompare(String(right.Montaje ?? '')) || String(left['Referencia / Ítem'] ?? '').localeCompare(String(right['Referencia / Ítem'] ?? '')) || String(right['Fecha corte'] ?? '').localeCompare(String(left['Fecha corte'] ?? ''));
     return 0;
   })) : [];
   const selectedPlantCode = plantFilter.split(' · ')[0];
   const filteredRecords = selectedRecords.filter((record) =>
     (plantFilter === 'Todas' || !record.Planta || record.Planta === plantFilter || record.Planta === selectedPlantCode) &&
+    (selectedKey !== 'capacities' || String(record.Escenario ?? 'MONTAJE').toUpperCase() === (capacityView === 'reference' ? 'REFERENCIA' : 'MONTAJE')) &&
     (selectedKey !== 'montages' || (montageFilter === 'Todas' || record.Montaje === montageFilter) && (processFilter === 'Todas' || record.Proceso === processFilter) && (machineFilter === 'Todas' || record.Máquina === machineFilter))
   );
   const processOptions = (records.processTypes ?? []).filter((record) => !record.__blocked && record.Estado !== 'Inactivo').map((record) => String(record.Proceso)).filter(Boolean);
@@ -217,11 +226,10 @@ export function MastersView({ requestedMasterKey }: { requestedMasterKey?: Maste
   const capacityMontageOptions = Array.from(new Set(capacityMontageRecords.map((record) => String(record.Montaje ?? '').trim().toUpperCase()).filter(Boolean))).sort((left, right) => montageNumber({ Montaje: left }) - montageNumber({ Montaje: right }) || left.localeCompare(right));
   const selectedCapacityMontage = capacityMontageRecords.find((record) => normalizeIdentity(record.Montaje) === normalizeIdentity(form.Montaje));
   const capacityMontageCode = String(form['Código de montaje'] || selectedCapacityMontage?.Código || '').trim().toUpperCase();
-  const formAverageKilograms = parseDecimalValue(form['Kg promedio/orden']);
-  const formOrders = parseDecimalValue(form.Órdenes);
-  const formNetHours = parseDecimalValue(form['Horas netas']);
-  const formTotalKilograms = Number.isFinite(formAverageKilograms) && Number.isFinite(formOrders) ? (formAverageKilograms * formOrders).toFixed(2) : '';
-  const formRealKilogramsPerHour = Number.isFinite(formNetHours) && formNetHours > 0 && formTotalKilograms ? (Number(formTotalKilograms) / formNetHours).toFixed(2) : '';
+  const referenceOptions = Array.from(new Set((records.products ?? []).filter((record) => !record.__blocked && record.Estado !== 'Inactivo').map((record) => String(record.Referencia ?? '').trim().toUpperCase()).filter(Boolean))).sort();
+  const formEffectiveHours = parseDecimalValue(form['Horas efectivas']);
+  const formProducedKilograms = parseDecimalValue(form['Kg producidos']);
+  const formKilogramsPerHour = Number.isFinite(formEffectiveHours) && formEffectiveHours > 0 && Number.isFinite(formProducedKilograms) ? (formProducedKilograms / formEffectiveHours).toFixed(2) : '';
   const montageCodeOptions = Array.from(new Set((records.montages ?? []).filter((record) => !record.__blocked && record.Estado !== 'Inactivo').map((record) => String(record.Código ?? '').trim().toUpperCase()).filter(Boolean))).sort();
   const montageFilterOptions = Array.from(new Set(
     selectedRecords
@@ -251,6 +259,10 @@ export function MastersView({ requestedMasterKey }: { requestedMasterKey?: Maste
       recordCount: machineRecords.length,
     };
   });
+  const capacitySummaryRecords = selectedKey === 'capacities' ? filteredRecords.filter((record) => !record.__blocked && record.Estado !== 'Inactivo') : [];
+  const capacitySummaryHours = capacitySummaryRecords.reduce((total, record) => total + (Number.isFinite(parseDecimalValue(record['Horas efectivas'])) ? parseDecimalValue(record['Horas efectivas']) : 0), 0);
+  const capacitySummaryKilograms = capacitySummaryRecords.reduce((total, record) => total + (Number.isFinite(parseDecimalValue(record['Kg producidos'])) ? parseDecimalValue(record['Kg producidos']) : 0), 0);
+  const capacitySummaryMachines = new Set(capacitySummaryRecords.map((record) => normalizeIdentity(record.Máquina)).filter(Boolean)).size;
   const thicknessOptions = Array.from(new Set(
     (records.thicknesses ?? [])
       .filter((record) =>
@@ -262,7 +274,16 @@ export function MastersView({ requestedMasterKey }: { requestedMasterKey?: Maste
       .filter(Boolean)
   )).sort((left, right) => Number(left) - Number(right));
   const selectedFields = selected ? selected.fields.filter((field) => selected.key === 'thicknesses' ? !['Espesor (mil)', 'Familia de laminado', 'Norma'].includes(field) : selected.key === 'laminateFamilies' ? !['Norma', 'Espesor mínimo (in)', 'Espesor mínimo (mil)', 'Espesor mínimo (mm)', 'Espesor máximo (in)', 'Espesor máximo (mil)', 'Espesor máximo (mm)'].includes(field) : true) : [];
-  const visibleFields = selectedFields.filter((field) => selectedKey === 'machines' ? field !== 'Planta' : selectedKey === 'montages' || selectedKey === 'capacities' ? !['Planta', 'Proceso'].includes(field) : true);
+  const visibleFields = selectedFields.filter((field) => {
+    if (selectedKey === 'machines') return field !== 'Planta';
+    if (selectedKey === 'montages') return !['Planta', 'Proceso'].includes(field);
+    if (selectedKey === 'capacities') {
+      if (['Planta', 'Escenario'].includes(field)) return false;
+      if (capacityView === 'montage' && ['Referencia / Ítem', 'Diámetro', 'Espesor'].includes(field)) return false;
+      return true;
+    }
+    return true;
+  });
   const visibleMasters: MasterDefinition[] = [];
 
   useEffect(() => {
@@ -356,7 +377,7 @@ export function MastersView({ requestedMasterKey }: { requestedMasterKey?: Maste
     });
   }, []);
 
-  function openMaster(master: MasterDefinition) { setSelectedKey(master.key); setForm({}); setEditingIndex(null); setPlantFilter('Todas'); setProcessFilter('Todas'); setMachineFilter('Todas'); setMontageFilter('Todas'); }
+  function openMaster(master: MasterDefinition) { setSelectedKey(master.key); setForm({}); setEditingIndex(null); setPlantFilter('Todas'); setProcessFilter('Todas'); setMachineFilter('Todas'); setMontageFilter('Todas'); if (master.key === 'capacities') setCapacityView('montage'); }
   function saveRecord(event: FormEvent) {
     event.preventDefault();
     if (!selected || !selected.fields.some((field) => form[field]?.trim())) return;
@@ -377,27 +398,27 @@ export function MastersView({ requestedMasterKey }: { requestedMasterKey?: Maste
     if (selected.key === 'capacities' && editingIndex === null && plantFilter === 'Todas') { window.alert('Seleccione una planta en el filtro antes de crear una capacidad.'); return; }
     if (selected.key === 'capacities') {
       const missing = [
+        ['Escenario', capacityView === 'reference' ? 'REFERENCIA' : 'MONTAJE'],
         ['Máquina', form.Máquina],
         ['Montaje', form.Montaje],
         ['Código de montaje', capacityMontageCode],
+        ...(capacityView === 'reference' ? [['Referencia / Ítem', form['Referencia / Ítem']] as [string, any]] : []),
         ['Fecha corte', form['Fecha corte']],
-        ['Kg promedio/orden', form['Kg promedio/orden']],
-        ['Órdenes', form.Órdenes],
+        ['Horas efectivas', form['Horas efectivas']],
+        ['Kg producidos', form['Kg producidos']],
       ].filter(([, value]) => !String(value ?? '').trim()).map(([field]) => field);
       if (missing.length) { window.alert(`Complete los siguientes campos de la capacidad: ${missing.join(', ')}.`); return; }
-      const averageKilograms = parseDecimalValue(form['Kg promedio/orden']);
-      const orders = parseDecimalValue(form.Órdenes);
-      const netHours = form['Horas netas'] === undefined || !String(form['Horas netas']).trim() ? NaN : parseDecimalValue(form['Horas netas']);
-      if (!Number.isFinite(averageKilograms) || averageKilograms <= 0) { window.alert('El kg promedio por orden debe ser mayor que cero.'); return; }
-      if (!Number.isInteger(orders) || orders < 0) { window.alert('El número de órdenes debe ser un entero igual o mayor que cero.'); return; }
-      if (Number.isFinite(netHours) && netHours <= 0) { window.alert('Las horas netas deben ser mayores que cero cuando se informen.'); return; }
+      const effectiveHours = parseDecimalValue(form['Horas efectivas']);
+      const producedKilograms = parseDecimalValue(form['Kg producidos']);
+      if (!Number.isFinite(effectiveHours) || effectiveHours <= 0) { window.alert('Las horas efectivas deben ser mayores que cero.'); return; }
+      if (!Number.isFinite(producedKilograms) || producedKilograms < 0) { window.alert('Los kg producidos deben ser un número igual o mayor que cero.'); return; }
     }
     const baseEffectiveForm = selected.key === 'machines' && !form.Planta
       ? { ...form, Planta: plantFilter.split(' · ')[0] }
       : selected.key === 'montages'
         ? { ...form, Planta: form.Planta || plantFilter.split(' · ')[0], Proceso: form.Proceso || (processFilter !== 'Todas' ? processFilter : ''), Máquina: form.Máquina || (machineFilter !== 'Todas' ? machineFilter : '') }
         : selected.key === 'capacities'
-          ? { ...form, Planta: form.Planta || plantFilter.split(' · ')[0], 'Código de montaje': form['Código de montaje'] || capacityMontageCode }
+          ? { ...form, Planta: form.Planta || plantFilter.split(' · ')[0], Escenario: capacityView === 'reference' ? 'REFERENCIA' : 'MONTAJE', 'Código de montaje': form['Código de montaje'] || capacityMontageCode, Origen: form.Origen || 'PLANTILLA APS' }
         : form;
     const effectiveForm = selected.key === 'thicknesses'
       ? { ...baseEffectiveForm, Código: thicknessCode(baseEffectiveForm['Espesor (in)']) }
@@ -411,7 +432,7 @@ export function MastersView({ requestedMasterKey }: { requestedMasterKey?: Maste
       if (selected.key !== 'montages') return getRecordIdentity(selected.key, identityField, record) === recordIdentity;
       return getRecordIdentity(selected.key, identityField, record) === recordIdentity;
     });
-    if (duplicate) { window.alert(selected.key === 'montages' ? `El montaje ${effectiveForm.Montaje} con espesor ${effectiveForm.Espesor} y laminado ${effectiveForm['Tipo de laminado']} ya existe para la máquina ${effectiveForm.Máquina}.` : selected.key === 'capacities' ? `La capacidad para ${effectiveForm.Máquina} y ${effectiveForm.Montaje} ya existe en esta planta.` : `El valor ${effectiveForm[identityField]} ya existe en este maestro.`); return; }
+    if (duplicate) { window.alert(selected.key === 'montages' ? `El montaje ${effectiveForm.Montaje} con espesor ${effectiveForm.Espesor} y laminado ${effectiveForm['Tipo de laminado']} ya existe para la máquina ${effectiveForm.Máquina}.` : selected.key === 'capacities' ? `La capacidad ${effectiveForm.Escenario === 'REFERENCIA' ? 'de la referencia' : 'del montaje'} ya existe para ${effectiveForm.Máquina} en la fecha ${effectiveForm['Fecha corte']}.` : `El valor ${effectiveForm[identityField]} ya existe en este maestro.`); return; }
     setRecords((current) => { const next = [...(current[selected.key] ?? [])]; if (editingIndex === null) next.push(normalizeRecord({ ...effectiveForm }, selected.key)); else next[editingIndex] = normalizeRecord({ ...next[editingIndex], ...effectiveForm }, selected.key); return { ...current, [selected.key]: next }; });
     setForm({}); setEditingIndex(null);
   }
@@ -510,12 +531,14 @@ export function MastersView({ requestedMasterKey }: { requestedMasterKey?: Maste
       if (field === 'Máquina') return 'YODER 1';
       if (field === 'Montaje') return 'MONTAJE 3” N';
       if (field === 'Código de montaje') return 'M-3N';
+      if (field === 'Escenario') return capacityView === 'reference' ? 'REFERENCIA' : 'MONTAJE';
+      if (field === 'Referencia / Ítem') return 'REF-003N';
+      if (field === 'Diámetro') return '3"';
       if (field === 'Fecha corte') return new Date().toISOString().slice(0, 10);
-      if (field === 'Kg promedio/orden') return '3652.00';
-      if (field === 'Órdenes') return '50';
-      if (field === 'Horas netas') return '160.00';
-      if (field === 'Kg totales') return '182600.00';
-      if (field === 'Kg/h real') return '1141.25';
+      if (field === 'Horas efectivas') return '160.00';
+      if (field === 'Kg producidos') return '182600.00';
+      if (field === 'Kg/h') return '1141.25';
+      if (field === 'Origen') return 'PLANTILLA APS';
       if (field === 'Familia de laminado') return 'Laminado estructural';
       if (field === 'Espesor') return '50';
       if (field === 'Espesor (mil)') return '50';
@@ -529,8 +552,9 @@ export function MastersView({ requestedMasterKey }: { requestedMasterKey?: Maste
     const instructions = XLSX.utils.aoa_to_sheet([
       [`Plantilla de importación · ${selected.title}`],
       ['Reemplace la fila de ejemplo y conserve los encabezados.'],
-      ['Los códigos repetidos se omiten para proteger la configuración existente.'],
-      ['Los espesores se expresan en pulgadas y la conversión a milímetros se calcula automáticamente.'],
+      ['La capacidad puede registrarse por montaje (MONTAJE) o por referencia/ítem (REFERENCIA).'],
+      ['Kg/h se calcula automáticamente como Kg producidos ÷ Horas efectivas.'],
+      ['Origen identifica si el dato proviene de la plantilla, una vista SQL, la API MES o la API ERP.'],
     ]);
     instructions['!cols'] = [{ wch: 115 }];
     XLSX.utils.book_append_sheet(workbook, sheet, selected.title.slice(0, 31));
@@ -549,7 +573,7 @@ export function MastersView({ requestedMasterKey }: { requestedMasterKey?: Maste
       const fields = selectedFields;
       const fieldByCanonical = Object.fromEntries(fields.map((field) => [canonical(field), field]));
       const headers = Object.keys(rows[0] ?? {}).map(canonical);
-      const derivedFields = selected.key === 'capacities' ? ['Kg totales', 'Kg/h real'] : [];
+      const derivedFields = selected.key === 'capacities' ? ['Kg/h'] : [];
       const missing = fields.filter((field) => field !== 'Espesor (mm)' && !derivedFields.includes(field) && !headers.includes(canonical(field)));
       if (missing.length) { window.alert(`La plantilla no contiene las columnas requeridas: ${missing.join(', ')}.`); return; }
       const identityField = selected.key === 'processTypes' ? 'Proceso' : selected.key === 'capacities' ? 'Máquina' : fields.includes('Código') ? 'Código' : fields.includes('Referencia') ? 'Referencia' : fields[0];
@@ -561,9 +585,9 @@ export function MastersView({ requestedMasterKey }: { requestedMasterKey?: Maste
         const values = Object.fromEntries(Object.entries(row).map(([key, value]) => [fieldByCanonical[canonical(key)] ?? key, value]));
         const normalizedValues = normalizeRecord(values, selected.key);
         const identity = String(normalizedValues[identityField] ?? '').trim();
-        const capacityAverageKilograms = selected.key === 'capacities' ? parseDecimalValue(normalizedValues['Kg promedio/orden']) : 0;
-        const capacityOrders = selected.key === 'capacities' ? parseDecimalValue(normalizedValues.Órdenes) : 0;
-        const incompleteCapacity = selected.key === 'capacities' && (!String(normalizedValues.Planta ?? '').trim() || !String(normalizedValues.Máquina ?? '').trim() || !String(normalizedValues.Montaje ?? '').trim() || !String(normalizedValues['Código de montaje'] ?? '').trim() || !String(normalizedValues['Fecha corte'] ?? '').trim() || !Number.isFinite(capacityAverageKilograms) || capacityAverageKilograms <= 0 || !Number.isInteger(capacityOrders) || capacityOrders < 0);
+        const capacityHours = selected.key === 'capacities' ? parseDecimalValue(normalizedValues['Horas efectivas']) : 0;
+        const capacityKilograms = selected.key === 'capacities' ? parseDecimalValue(normalizedValues['Kg producidos']) : 0;
+        const incompleteCapacity = selected.key === 'capacities' && (!String(normalizedValues.Planta ?? '').trim() || !String(normalizedValues.Escenario ?? '').trim() || !String(normalizedValues.Máquina ?? '').trim() || !String(normalizedValues.Montaje ?? '').trim() || !String(normalizedValues['Código de montaje'] ?? '').trim() || (String(normalizedValues.Escenario).toUpperCase() === 'REFERENCIA' && !String(normalizedValues['Referencia / Ítem'] ?? '').trim()) || !String(normalizedValues['Fecha corte'] ?? '').trim() || !Number.isFinite(capacityHours) || capacityHours <= 0 || !Number.isFinite(capacityKilograms) || capacityKilograms < 0);
         const normalizedIdentity = getRecordIdentity(selected.key, identityField, normalizedValues);
         if (!identity || incompleteCapacity || existingValues.has(normalizedIdentity) || importedValues.has(normalizedIdentity)) { rejected += 1; return; }
         importedValues.add(normalizedIdentity);
@@ -619,10 +643,11 @@ export function MastersView({ requestedMasterKey }: { requestedMasterKey?: Maste
       <div className="master-side"><div className="panel erp-panel"><div className="head"><div><p className="kicker">INTEGRACIÓN FUTURA</p><h2>Siesa ERP y MES</h2></div><span className="integration-dot" /></div><p className="side-copy">Cada maestro podrá alimentarse manualmente o sincronizarse desde vistas SQL y APIs.</p><label>Endpoint de integración<input value={erpUrl} onChange={(event) => setErpUrl(event.target.value)} placeholder="https://api.empresa.com/aps" /></label><button className="secondary" onClick={() => setErpStatus(erpUrl ? 'Pendiente de validar credenciales' : 'Ingresa un endpoint')}>Guardar conexión</button><small className="erp-status">{erpStatus}</small><div className="source-row"><span>Siesa SQL</span><em>Preparado</em></div><div className="source-row"><span>MES industrial</span><em>Preparado</em></div><div className="source-row"><span>Supabase</span><em>Preparado</em></div></div><div className="panel rules-panel"><p className="kicker">ORDEN DE CONSTRUCCIÓN</p><h2>Después de los maestros</h2><ol><li>Restricciones de máquina y ruta</li><li>Calendarios y capacidad finita</li><li>Motor forward y backward</li><li>Reprogramación con eventos MES</li></ol></div></div>
     </div>
     {selected && <div className={`master-detail panel ${editingIndex !== null ? 'editing-active' : ''}`}><div className="detail-head"><div><p className="kicker">MAESTRO {selected.number}</p><h2>{selected.title}</h2><p>{selected.key === 'thicknesses' ? 'Catálogo de espesores nominales de fabricación de tubería, expresados en pulgadas y milímetros.' : selected.key === 'laminateFamilies' ? 'Catálogo genérico de familias de laminado para los montajes.' : selected.description}</p></div><div className="detail-head-actions"><input ref={montageImportRef} type="file" accept=".xlsx,.xls" onChange={importCurrentMaster} hidden /><button type="button" className="export-button import-button" onClick={() => montageImportRef.current?.click()}>↑ Importar Excel</button><button type="button" className="export-button" onClick={downloadCurrentTemplate}>↓ Plantilla Excel</button><button type="button" className="export-button" onClick={exportCurrentMaster}>↓ Exportar Excel</button><button className="ghost" onClick={() => { setSelectedKey(null); setEditingIndex(null); setForm({}); }}>Cerrar</button></div></div>
-      {(selected.fields.includes('Planta') || selected.key === 'montages') && <div className="detail-filter"><label>Filtrar por planta<select value={plantFilter} onChange={(event) => { setPlantFilter(event.target.value); setProcessFilter('Todas'); setMachineFilter('Todas'); setMontageFilter('Todas'); }}><option>Todas</option>{plantCatalog.map((plant) => <option value={`${plant.code} · ${plant.name}`} key={plant.code}>{plant.code} · {plant.name}</option>)}</select></label>{selected.key === 'montages' && <><label>Filtrar por proceso<select value={processFilter} onChange={(event) => { setProcessFilter(event.target.value); setMachineFilter('Todas'); }}><option>Todas</option>{(plantFilter === 'Todas' ? processOptions : montageProcessOptions).map((process) => <option value={process} key={process}>{process}</option>)}</select></label><label>Filtrar por máquina<select value={machineFilter} onChange={(event) => setMachineFilter(event.target.value)}><option>Todas</option>{machineOptions.map((machine) => <option value={machine} key={machine}>{machine}</option>)}</select></label><label>Filtrar por montaje<select value={montageFilter} onChange={(event) => setMontageFilter(event.target.value)}><option>Todas</option>{montageFilterOptions.map((montage) => <option value={montage} key={montage}>{montage}</option>)}</select></label></>}</div>}
+      {(selected.fields.includes('Planta') || selected.key === 'montages') && <div className="detail-filter"><label>Filtrar por planta<select value={plantFilter} onChange={(event) => { setPlantFilter(event.target.value); setProcessFilter('Todas'); setMachineFilter('Todas'); setMontageFilter('Todas'); setForm({}); setEditingIndex(null); }}><option>Todas</option>{plantCatalog.map((plant) => <option value={`${plant.code} · ${plant.name}`} key={plant.code}>{plant.code} · {plant.name}</option>)}</select></label>{selected.key === 'capacities' && <label>Vista de capacidad<select value={capacityView} onChange={(event) => { setCapacityView(event.target.value as CapacityView); setForm({}); setEditingIndex(null); }}><option value="montage">Montaje por máquina</option><option value="reference">Referencia / ítem</option></select></label>}{selected.key === 'montages' && <><label>Filtrar por proceso<select value={processFilter} onChange={(event) => { setProcessFilter(event.target.value); setMachineFilter('Todas'); }}><option>Todas</option>{(plantFilter === 'Todas' ? processOptions : montageProcessOptions).map((process) => <option value={process} key={process}>{process}</option>)}</select></label><label>Filtrar por máquina<select value={machineFilter} onChange={(event) => setMachineFilter(event.target.value)}><option>Todas</option>{machineOptions.map((machine) => <option value={machine} key={machine}>{machine}</option>)}</select></label><label>Filtrar por montaje<select value={montageFilter} onChange={(event) => setMontageFilter(event.target.value)}><option>Todas</option>{montageFilterOptions.map((montage) => <option value={montage} key={montage}>{montage}</option>)}</select></label></>}</div>}
       {selected.key === 'montages' && <div className="machine-montage-summary"><div className="machine-montage-summary-head"><div><p className="kicker">RESUMEN DE MONTAJES POR MÁQUINA</p><span>{machineFilter === 'Todas' ? 'Montajes configurados según planta y proceso' : `Detalle de ${machineFilter}`}</span></div><strong>{machineMontageSummary.reduce((total, item) => total + item.montageCount, 0)} montajes</strong></div><div className="machine-summary-grid">{machineMontageSummary.length ? machineMontageSummary.map((item) => <div className={`machine-summary-card ${machineFilter === item.machine ? 'active' : ''}`} key={item.machine}><span>{item.machine}</span><strong>{item.montageCount}</strong><small>montajes · {item.thicknessCount} espesores · {item.recordCount} configuraciones</small></div>) : <p className="machine-summary-empty">No hay montajes configurados para los filtros seleccionados.</p>}</div></div>}
+      {selected.key === 'capacities' && <div className="capacity-summary"><div><p className="kicker">RESUMEN DE RENDIMIENTO</p><span>{capacityView === 'montage' ? 'Montaje por máquina' : 'Referencia / ítem'} · datos listos para MES/ERP</span></div><div className="capacity-summary-values"><strong><b>{capacitySummaryRecords.length}</b> registros</strong><strong><b>{capacitySummaryMachines}</b> máquinas</strong><strong><b>{capacitySummaryKilograms.toLocaleString('es-CO', { maximumFractionDigits: 2 })}</b> kg producidos</strong><strong><b>{capacitySummaryHours > 0 ? (capacitySummaryKilograms / capacitySummaryHours).toLocaleString('es-CO', { maximumFractionDigits: 2 }) : '—'}</b> kg/h promedio</strong></div></div>}
       <div className="detail-table"><div className="detail-row detail-header" style={tableGridStyle}><b>#</b>{visibleFields.map((field) => <b key={field}>{field}</b>)}<b>Acciones</b></div>{filteredRecords.map((record, index) => <div className={`detail-row ${record.__blocked ? 'blocked-row' : ''}`} style={tableGridStyle} key={`${selected.key}-${index}`}><span>{index + 1}</span>{visibleFields.map((field) => <span key={field}>{record[field] ?? '—'}</span>)}<span className="row-actions"><button className="icon-action" title="Editar registro" aria-label="Editar registro" onClick={() => editRecord(index)}><ActionGlyph type="edit" /></button><button className="icon-action" title="Duplicar registro" aria-label="Duplicar registro" onClick={() => duplicateRecord(index)}><ActionGlyph type="duplicate" /></button><button className="icon-action" title={record.__blocked ? 'Desbloquear registro' : 'Bloquear registro'} aria-label={record.__blocked ? 'Desbloquear registro' : 'Bloquear registro'} onClick={() => toggleBlocked(index)}><ActionGlyph type={record.__blocked ? 'unlock' : 'block'} /></button><button className="icon-action delete-action" title="Eliminar registro" aria-label="Eliminar registro" onClick={() => deleteRecord(index)}><ActionGlyph type="delete" /></button></span></div>)}</div><div className="detail-total">Total de registros: {filteredRecords.length}<span className="save-status" role="status"><i />{saveStatus}</span></div>
-     <form ref={editFormRef} className="record-form" onSubmit={saveRecord}>{visibleFields.map((field) => field === 'Código' && selected.key === 'thicknesses' ? <input key={field} placeholder="Código" value={thicknessCode(form['Espesor (in)'])} readOnly /> : field === 'Código' && selected.key === 'montages' ? <span className="editable-select"><input key={field} list="montage-code-options" aria-label={field} placeholder="Código del montaje" value={form.Código || ''} onChange={(event) => setForm({ ...form, Código: event.target.value.toUpperCase() })} /><datalist id="montage-code-options">{montageCodeOptions.map((code) => <option value={code} key={code} />)}</datalist></span> : field === 'Proceso' && selected.key === 'machines' ? <select key={field} aria-label={field} value={form[field] || ''} onChange={(event) => setForm({ ...form, [field]: event.target.value })}><option value="">Proceso</option>{processOptions.map((process) => <option value={process} key={process}>{process}</option>)}</select> : field === 'Máquina' && selected.key === 'capacities' ? <select key={field} aria-label={field} value={form[field] || ''} onChange={(event) => { const machine = event.target.value; setForm({ ...form, Máquina: machine, ...(form.Máquina !== machine ? { Montaje: '', 'Código de montaje': '' } : {}) }); }}><option value="">Seleccione máquina</option>{capacityMachineOptions.map((machine) => <option value={machine} key={machine}>{machine}</option>)}</select> : field === 'Montaje' && selected.key === 'capacities' ? <select key={field} aria-label={field} value={form[field] || ''} onChange={(event) => { const montage = event.target.value; const matchingMontage = capacityMontageRecords.find((record) => normalizeIdentity(record.Montaje) === normalizeIdentity(montage)); setForm({ ...form, Montaje: montage, 'Código de montaje': matchingMontage?.Código || '' }); }}><option value="">Seleccione montaje</option>{capacityMontageOptions.map((montage) => <option value={montage} key={montage}>{montage}</option>)}</select> : field === 'Código de montaje' && selected.key === 'capacities' ? <input key={field} aria-label={field} placeholder="Código de montaje" value={capacityMontageCode} readOnly /> : field === 'Máquina' && selected.key === 'montages' ? <span className="editable-select"><input key={field} list="machine-options" aria-label={field} placeholder="Seleccione o escriba una máquina" value={form[field] || ''} onChange={(event) => setForm({ ...form, Máquina: event.target.value })} /><datalist id="machine-options">{machineOptions.map((machine) => <option value={machine} key={machine} />)}</datalist></span> : field === 'Montaje' && selected.key === 'montages' ? <span className="editable-select"><input key={field} list="montage-options" aria-label={field} placeholder="Seleccione o escriba un montaje" value={form[field] || ''} onChange={(event) => setForm({ ...form, [field]: event.target.value })} /><datalist id="montage-options">{montageOptions.map((montage) => <option value={montage} key={montage} />)}</datalist></span> : field === 'Tipo de laminado' && selected.key === 'montages' ? <select key={field} aria-label={field} value={form[field] || ''} onChange={(event) => setForm({ ...form, 'Tipo de laminado': event.target.value })}><option value="">Seleccione laminado</option>{familyOptions.map((family) => <option value={family} key={family}>{family}</option>)}</select> : field === 'Familia de laminado' && (selected.key === 'montages' || selected.key === 'thicknesses') ? <select key={field} aria-label={field} value={form[field] || ''} onChange={(event) => setForm({ ...form, [field]: event.target.value })}><option value="">Familia de laminado</option>{familyOptions.map((family) => <option value={family} key={family}>{family}</option>)}</select> : field === 'Espesor' && selected.key === 'montages' ? <select key={field} aria-label={field} value={form[field] || ''} onChange={(event) => { const inches = event.target.value; setForm({ ...form, Espesor: inches, 'Espesor (mm)': inches ? (Number(inches) * 25.4).toFixed(2) : '' }); }}><option value="">Espesor (in)</option>{thicknessOptions.map((thickness) => <option value={thickness} key={thickness}>{thickness} in</option>)}</select> : field === 'Espesor (in)' && selected.key === 'thicknesses' ? <input key={field} type="number" step="0.001" min="0" placeholder="Espesor (in)" value={form[field] || ''} onChange={(event) => { const inches = event.target.value; setForm({ ...form, 'Espesor (in)': inches, 'Espesor (mm)': inches ? (Number(inches) * 25.4).toFixed(2) : '' }); }} /> : field === 'Espesor (mm)' && (selected.key === 'thicknesses' || selected.key === 'montages') ? <input key={field} placeholder={field} value={form[field] || ''} readOnly /> : field === 'Fecha corte' && selected.key === 'capacities' ? <input key={field} type="date" aria-label={field} value={form[field] || ''} onChange={(event) => setForm({ ...form, 'Fecha corte': event.target.value })} /> : field === 'Kg promedio/orden' && selected.key === 'capacities' ? <input key={field} type="number" min="0" step="0.01" placeholder="Kg promedio/orden" value={form[field] || ''} onChange={(event) => setForm({ ...form, 'Kg promedio/orden': event.target.value })} /> : field === 'Órdenes' && selected.key === 'capacities' ? <input key={field} type="number" min="0" step="1" placeholder="Órdenes" value={form[field] || ''} onChange={(event) => setForm({ ...form, Órdenes: event.target.value })} /> : field === 'Kg totales' && selected.key === 'capacities' ? <input key={field} placeholder="Kg totales" value={form['Kg totales'] || formTotalKilograms} readOnly /> : field === 'Horas netas' && selected.key === 'capacities' ? <input key={field} type="number" min="0" step="0.01" placeholder="Horas netas (opcional)" value={form[field] || ''} onChange={(event) => setForm({ ...form, 'Horas netas': event.target.value })} /> : field === 'Kg/h real' && selected.key === 'capacities' ? <input key={field} placeholder="Kg/h real" value={form['Kg/h real'] || formRealKilogramsPerHour} readOnly /> : field === 'Estado' ? <select key={field} aria-label={field} value={form[field] || ''} onChange={(event) => setForm({ ...form, [field]: event.target.value })}><option value="">Estado</option>{statusOptions.map((status) => <option value={status} key={status}>{status}</option>)}</select> : <input key={field} placeholder={field} value={form[field] || ''} onChange={(event) => setForm({ ...form, [field]: event.target.value })} />)}<button type="submit" className="secondary save-action">{editingIndex === null ? '+ Crear registro' : 'Guardar cambios'}</button>{editingIndex !== null && <button type="button" className="cancel-action" onClick={() => { setEditingIndex(null); setForm({}); }}>Cancelar</button>}</form>
+     <form ref={editFormRef} className="record-form" onSubmit={saveRecord}>{visibleFields.map((field) => field === 'Código' && selected.key === 'thicknesses' ? <input key={field} placeholder="Código" value={thicknessCode(form['Espesor (in)'])} readOnly /> : field === 'Código' && selected.key === 'montages' ? <span className="editable-select"><input key={field} list="montage-code-options" aria-label={field} placeholder="Código del montaje" value={form.Código || ''} onChange={(event) => setForm({ ...form, Código: event.target.value.toUpperCase() })} /><datalist id="montage-code-options">{montageCodeOptions.map((code) => <option value={code} key={code} />)}</datalist></span> : field === 'Proceso' && selected.key === 'machines' ? <select key={field} aria-label={field} value={form[field] || ''} onChange={(event) => setForm({ ...form, [field]: event.target.value })}><option value="">Proceso</option>{processOptions.map((process) => <option value={process} key={process}>{process}</option>)}</select> : field === 'Máquina' && selected.key === 'capacities' ? <select key={field} aria-label={field} value={form[field] || ''} onChange={(event) => { const machine = event.target.value; setForm({ ...form, Máquina: machine, ...(form.Máquina !== machine ? { Montaje: '', 'Código de montaje': '' } : {}) }); }}><option value="">Seleccione máquina</option>{capacityMachineOptions.map((machine) => <option value={machine} key={machine}>{machine}</option>)}</select> : field === 'Montaje' && selected.key === 'capacities' ? <select key={field} aria-label={field} value={form[field] || ''} onChange={(event) => { const montage = event.target.value; const matchingMontage = capacityMontageRecords.find((record) => normalizeIdentity(record.Montaje) === normalizeIdentity(montage)); setForm({ ...form, Montaje: montage, 'Código de montaje': matchingMontage?.Código || '' }); }}><option value="">Seleccione montaje</option>{capacityMontageOptions.map((montage) => <option value={montage} key={montage}>{montage}</option>)}</select> : field === 'Código de montaje' && selected.key === 'capacities' ? <input key={field} aria-label={field} placeholder="Código de montaje" value={capacityMontageCode} readOnly /> : field === 'Referencia / Ítem' && selected.key === 'capacities' ? <span className="editable-select"><input key={field} list="capacity-reference-options" aria-label={field} placeholder="Referencia o ítem" value={form[field] || ''} onChange={(event) => setForm({ ...form, 'Referencia / Ítem': event.target.value.toUpperCase() })} /><datalist id="capacity-reference-options">{referenceOptions.map((reference) => <option value={reference} key={reference} />)}</datalist></span> : field === 'Máquina' && selected.key === 'montages' ? <span className="editable-select"><input key={field} list="machine-options" aria-label={field} placeholder="Seleccione o escriba una máquina" value={form[field] || ''} onChange={(event) => setForm({ ...form, Máquina: event.target.value })} /><datalist id="machine-options">{machineOptions.map((machine) => <option value={machine} key={machine} />)}</datalist></span> : field === 'Montaje' && selected.key === 'montages' ? <span className="editable-select"><input key={field} list="montage-options" aria-label={field} placeholder="Seleccione o escriba un montaje" value={form[field] || ''} onChange={(event) => setForm({ ...form, Montaje: event.target.value })} /><datalist id="montage-options">{montageOptions.map((montage) => <option value={montage} key={montage} />)}</datalist></span> : field === 'Tipo de laminado' && selected.key === 'montages' ? <select key={field} aria-label={field} value={form[field] || ''} onChange={(event) => setForm({ ...form, 'Tipo de laminado': event.target.value })}><option value="">Seleccione laminado</option>{familyOptions.map((family) => <option value={family} key={family}>{family}</option>)}</select> : field === 'Familia de laminado' && (selected.key === 'montages' || selected.key === 'thicknesses') ? <select key={field} aria-label={field} value={form[field] || ''} onChange={(event) => setForm({ ...form, [field]: event.target.value })}><option value="">Familia de laminado</option>{familyOptions.map((family) => <option value={family} key={family}>{family}</option>)}</select> : field === 'Espesor' && selected.key === 'montages' ? <select key={field} aria-label={field} value={form[field] || ''} onChange={(event) => { const inches = event.target.value; setForm({ ...form, Espesor: inches, 'Espesor (mm)': inches ? (Number(inches) * 25.4).toFixed(2) : '' }); }}><option value="">Espesor (in)</option>{thicknessOptions.map((thickness) => <option value={thickness} key={thickness}>{thickness} in</option>)}</select> : field === 'Espesor (in)' && selected.key === 'thicknesses' ? <input key={field} type="number" step="0.001" min="0" placeholder="Espesor (in)" value={form[field] || ''} onChange={(event) => { const inches = event.target.value; setForm({ ...form, 'Espesor (in)': inches, 'Espesor (mm)': inches ? (Number(inches) * 25.4).toFixed(2) : '' }); }} /> : field === 'Espesor (mm)' && (selected.key === 'thicknesses' || selected.key === 'montages') ? <input key={field} placeholder={field} value={form[field] || ''} readOnly /> : field === 'Fecha corte' && selected.key === 'capacities' ? <input key={field} type="date" aria-label={field} value={form[field] || ''} onChange={(event) => setForm({ ...form, 'Fecha corte': event.target.value })} /> : field === 'Horas efectivas' && selected.key === 'capacities' ? <input key={field} type="number" min="0" step="0.01" placeholder="Horas efectivas" value={form[field] || ''} onChange={(event) => setForm({ ...form, 'Horas efectivas': event.target.value })} /> : field === 'Kg producidos' && selected.key === 'capacities' ? <input key={field} type="number" min="0" step="0.01" placeholder="Kg producidos" value={form[field] || ''} onChange={(event) => setForm({ ...form, 'Kg producidos': event.target.value })} /> : field === 'Kg/h' && selected.key === 'capacities' ? <input key={field} placeholder="Kg/h (calculado)" value={form['Kg/h'] || formKilogramsPerHour} readOnly /> : field === 'Origen' && selected.key === 'capacities' ? <select key={field} aria-label={field} value={form[field] || 'PLANTILLA APS'} onChange={(event) => setForm({ ...form, Origen: event.target.value })}><option>PLANTILLA APS</option><option>VISTA SQL</option><option>API MES</option><option>API ERP</option></select> : field === 'Estado' ? <select key={field} aria-label={field} value={form[field] || ''} onChange={(event) => setForm({ ...form, [field]: event.target.value })}><option value="">Estado</option>{statusOptions.map((status) => <option value={status} key={status}>{status}</option>)}</select> : <input key={field} placeholder={field} value={form[field] || ''} onChange={(event) => setForm({ ...form, [field]: event.target.value })} />)}<button type="submit" className="secondary save-action">{editingIndex === null ? '+ Crear registro' : 'Guardar cambios'}</button>{editingIndex !== null && <button type="button" className="cancel-action" onClick={() => { setEditingIndex(null); setForm({}); }}>Cancelar</button>}</form>
     </div>}
     {deleteRequest && <div className="confirm-overlay" role="presentation" onMouseDown={(event) => { if (event.currentTarget === event.target) setDeleteRequest(null); }}><div className="confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="delete-dialog-title"><p className="kicker">CONFIRMACIÓN</p><h2 id="delete-dialog-title">Eliminar registro</h2><p>Confirma que deseas eliminar este registro del maestro:</p><strong>{[masterDefinitions.find((item) => item.key === deleteRequest.masterKey)?.title, deleteRequest.record.Código, deleteRequest.record.Montaje, deleteRequest.record.Referencia].filter(Boolean).join(' · ')}</strong><small>Esta acción no se puede deshacer.</small><div className="confirm-dialog-actions"><button type="button" className="cancel-action" onClick={() => setDeleteRequest(null)}>Cancelar</button><button type="button" className="delete-confirm" onClick={confirmDelete}>Eliminar registro</button></div></div></div>}
   </section>;
